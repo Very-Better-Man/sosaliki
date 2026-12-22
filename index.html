@@ -152,13 +152,16 @@ html[data-theme="light"] .slot.selected .slot-pick{
 <body>
 <header class="app-header">
   <div class="header-copy">
-    <h1>Запись на зачёты</h1>
-    <p>Выберите зачёт, пятёрку и свободное место.</p>
+    <h1>Запись на зачёты и экзамены</h1>
+    <p>Выберите предмет, пятёрку и свободное место.</p>
   </div>
   <button id="themeToggle" class="theme-toggle" type="button" aria-label="Переключить тему" title="Переключить тему">☀️ Светлая</button>
 </header>
 <main>
   <div class="toolbar">
+    <button id="creditsTab" class="primary" type="button">Зачёты</button>
+    <button id="examsTab" type="button">Экзамены</button>
+    <button id="closedToggle" type="button">Показать закрытые</button>
     <button id="refreshBtn" class="primary">↻ Обновить</button>
     <button id="adminToggle">Администратор</button>
   </div>
@@ -178,7 +181,7 @@ html[data-theme="light"] .slot.selected .slot-pick{
     </div>
   </section>
   <section id="credits" class="grid" aria-live="polite"></section>
-  <div class="footer">Данные обновляются автоматически. Время зачётов указано по Минску.</div>
+  <div class="footer">Данные обновляются автоматически. Время указано по Минску.</div>
 </main>
 
 <div id="noticeModal" class="notice-overlay" role="dialog" aria-modal="true" aria-labelledby="noticeTitle" aria-describedby="noticeText">
@@ -199,7 +202,7 @@ html[data-theme="light"] .slot.selected .slot-pick{
   const SUPABASE_URL = 'https://ebmqoewdzcmpskyiaycu.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_vRRa5f2VDoUCEvcJ2Qew2g_rym4Fg7J';
   const $ = id => document.getElementById(id);
-  const state = { db:null, credits:[], groups:[], slots:[], isAdmin:false, user:null, busy:false, moveFrom:null, selectedCreditId:null, selectedSlot:null };
+  const state = { db:null, credits:[], groups:[], slots:[], isAdmin:false, user:null, busy:false, moveFrom:null, selectedCreditId:null, selectedSlot:null, activeType:'credit', showClosed:false };
   const dbReady = () => !!state.db;
   const THEME_KEY='credit_signup_theme';
   function applyTheme(theme){
@@ -219,6 +222,15 @@ html[data-theme="light"] .slot.selected .slot-pick{
   }
   initTheme();
   function message(text, type='') { const el=$('message'); el.textContent=text; el.className='status'+(type?' '+type:''); }
+  function updateTabs(){
+    $('creditsTab').classList.toggle('primary',state.activeType==='credit');
+    $('examsTab').classList.toggle('primary',state.activeType==='exam');
+    $('closedToggle').textContent=state.showClosed?'Скрыть закрытые':'Показать закрытые';
+  }
+  $('creditsTab').addEventListener('click',()=>{state.activeType='credit';state.selectedCreditId=null;state.selectedSlot=null;updateTabs();render();});
+  $('examsTab').addEventListener('click',()=>{state.activeType='exam';state.selectedCreditId=null;state.selectedSlot=null;updateTabs();render();});
+  $('closedToggle').addEventListener('click',()=>{state.showClosed=!state.showClosed;updateTabs();render();});
+  updateTabs();
 
   let noticeAfterClose = null;
   function showNotice(title, text, type='success', actionLabel='Понятно', afterClose=null) {
@@ -277,14 +289,14 @@ html[data-theme="light"] .slot.selected .slot-pick{
   }
   async function loadData(show=true) {
     if(!dbReady()) return;
-    if(show) message('Загружаем зачёты и места…');
+    if(show) message('Загружаем зачёты, экзамены и места…');
     try {
       const results=await Promise.all([
         state.db.from('exam_credits').select('*').order('exam_date'),
         state.db.from('exam_groups').select('*').order('group_number'),
         state.db.from('exam_slots_public').select('*').order('position')
       ]);
-      const names=['зачёты','пятёрки','места'];
+      const names=['предметы','пятёрки','места'];
       for(let i=0;i<results.length;i++) if(results[i].error) throw new Error('Ошибка загрузки ('+names[i]+'): '+results[i].error.message);
       state.credits=results[0].data||[]; state.groups=results[1].data||[]; state.slots=results[2].data||[];
       render();
@@ -297,12 +309,14 @@ html[data-theme="light"] .slot.selected .slot-pick{
   }
   function render() {
     const root=$('credits');
-    if(!state.credits.length){root.innerHTML='<div class="empty">Зачёты пока не найдены.</div>';return;}
-    const selected=state.credits.find(c=>c.id===state.selectedCreditId);
+    const allForType=state.credits.filter(c=>(c.item_type||'credit')===state.activeType);
+    const selected=allForType.find(c=>c.id===state.selectedCreditId);
     if(!selected){
       state.selectedCreditId=null;
       state.selectedSlot=null;
-      root.innerHTML='<div class="exam-grid">'+state.credits.map(c=>{
+      const visible=allForType.filter(c=>state.showClosed || signupState(c)[1]!=='closed');
+      if(!visible.length){root.innerHTML='<div class="empty">'+(allForType.length?(state.showClosed?'Нет предметов для отображения.':'Открытых и ожидающих записи предметов нет. Нажмите «Показать закрытые».'):(state.activeType==='exam'?'Экзамены пока не добавлены.':'Зачёты пока не найдены.'))+'</div>';return;}
+      root.innerHTML='<div class="exam-grid">'+visible.map(c=>{
         const groups=state.groups.filter(g=>g.credit_id===c.id);
         const ids=new Set(groups.map(g=>g.id));
         const slots=state.slots.filter(x=>ids.has(x.group_id));
@@ -347,7 +361,7 @@ html[data-theme="light"] .slot.selected .slot-pick{
     }
     root.innerHTML=`<section class="detail-view">
       <div class="detail-top">
-        <button class="back-btn" data-action="back-home">← Все зачёты</button>
+        <button class="back-btn" data-action="back-home">← К списку ${state.activeType==='exam'?'экзаменов':'зачётов'}</button>
         <div class="detail-heading"><h2>${esc(c.subject)}</h2><div class="date">${esc(dateText(c.exam_date))}</div></div>
       </div>
       <div class="card">
@@ -358,7 +372,7 @@ html[data-theme="light"] .slot.selected .slot-pick{
           <button class="small" data-action="mode" data-id="${c.id}" data-mode="auto">Авто</button>
           <button class="small good" data-action="mode" data-id="${c.id}" data-mode="open">Открыть</button>
           <button class="small danger" data-action="mode" data-id="${c.id}" data-mode="closed">Закрыть</button>
-          <button class="small" data-action="edit-credit" data-id="${c.id}">Изменить зачёт</button>
+          <button class="small" data-action="edit-credit" data-id="${c.id}">Изменить предмет</button>
           <button class="small" data-action="add-group" data-id="${c.id}">+ Пятёрка</button>
         </div>`:''}
         <div class="groups">${groups.map(g=>{
@@ -564,7 +578,7 @@ html[data-theme="light"] .slot.selected .slot-pick{
         await rpc('admin_set_slot',{p_slot_id:id,p_surname:surname});
       }else if(action==='edit-credit'){
         const c=state.credits.find(x=>x.id===id);
-        const subject=prompt('Название зачёта:',c.subject);if(subject===null)return;
+        const subject=prompt('Название предмета:',c.subject);if(subject===null)return;
         const date=prompt('Дата и время по Минску (например, 2026-12-09T14:20:00+03:00):',c.exam_date);if(date===null)return;
         const parsed=new Date(date);if(Number.isNaN(parsed.getTime()))throw new Error('Неверная дата.');
         await rpc('admin_update_credit',{p_credit_id:id,p_subject:subject,p_exam_date:parsed.toISOString()});
